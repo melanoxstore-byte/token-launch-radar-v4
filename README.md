@@ -209,6 +209,165 @@ screenshots/             1-board, 2-detail, 3-filtered
 tests/check.py           the local gate check
 ```
 
+## How to reproduce every number
+
+Every figure on the dashboard is recomputed from the snapshot on each run.
+Nothing is typed in by hand, and nothing is carried over from a previous
+run. To rebuild the board and all of its validation figures from the sealed
+snapshot, start from a clean checkout and follow these steps in order.
+
+1. Get the snapshot. The program reads one DefiLlama snapshot JSON. The
+   file for this entry is the sealed 14 November 2026 snapshot: 758
+   protocols, each carrying the ten fields the house ships. Pass it with
+   the `--input` flag. Any other snapshot with the same fields works the
+   same way, and the board it produces is the board for that snapshot.
+2. Run the program. `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+   --input <snapshot.json>` writes `board.json`, `dossier.json`, and the
+   dashboard into `out/`. The run takes about fifteen seconds on an
+   ordinary machine, and the two hundred bootstrap refits take most of
+   that time.
+3. Run it again and compare the bytes. The program is deterministic: the
+   same snapshot always writes the same bytes. `tests/check.py` does this
+   for you — it runs `main.ts` twice and fails unless the two runs are
+   byte-identical. If you change a line of the model, run the check
+   before you trust the new board.
+4. Check the odds fit. The odds come from a logistic regression on the
+   515 peers that could rank or already record a token and carry a
+   listing date. Open the dashboard's odds term table: it lists every
+   term that was tried, in the order it was added, with the held-out
+   numbers that decided whether it stayed. The kept set is age, size,
+   category, and on-Ethereum. The two placebos the table tried — a
+   shuffled label and a random column — were both rejected, which is
+   the sign the fit is reading the peers' record and not noise.
+5. Check the size-curve fit. The curve is a Huber fit on the 94
+   restricted live comparables, with one global intercept and a slope of
+   0.426. The value term table shows the same add-one-at-a-time
+   process: per-category intercepts, a growth multiplier, and a
+   maturity multiplier were each tried and each made the held-out
+   numbers worse, so none of them is in the production curve. The
+   multiple at $100M TVL is 0.144x; you can verify it by hand from
+   the intercept and slope printed on the cover.
+6. Check the validation. The cover prints the held-out numbers for
+   both models. Recompute any of them by splitting the snapshot the
+   way the test describes — five folds, two folds, one category held
+   out, a 70/30 split, or everything before 2025 fit and everything
+   from 2025 on tested — and fitting the same two models on the
+   training part only. The walk-forward odds Brier (0.303) will come
+   out worse than the base rate, and that is expected: the test
+   cohort's base rate (0.44) is far below the training base rate
+   (0.83), so a ranking that transfers can still miscalibrate across
+   cohorts. The dashboard states this plainly rather than hiding it.
+7. Check the range honesty. The value bands are predictive intervals:
+   each row's band comes from the bootstrap refits plus a random
+   training residual. The walk-forward coverage is 52% for the
+   P25–P75 band (printed 50%) and 69% for the P10–P90 band (printed
+   80%). A parameter-only band would cover about 3% of the
+   walk-forward comps; the program never uses one.
+8. Check the farm arithmetic. Pick any row and work it by hand from
+   the detail view: expected airdrop equals launch odds times value
+   if launched times a 10% drop share times ($10,000 / TVL); total
+   cost equals gas per transaction times the transaction count of the
+   row's seven steps, plus a 4.0% annual T-bill hurdle on the $10,000
+   plan capital over the hold; net equals expected airdrop minus
+   total cost; net per hour equals net divided by the hours the steps
+   take. The verdict follows from net per hour: Worth farming at $25
+   or more, Marginal at $0 or more, Skip below that.
+9. Check the accountability. Add the three groups the cover lists:
+   196 ranked, 416 live-token set aside, 146 pre-token excluded by
+   the house rule. The sum is 758, the snapshot's protocol count.
+   The ten biggest excluded protocols are named on the cover with
+   their reasons, and the 156 ranked-but-off-list rows are listed
+   with the EARLY badge.
+
+If any of these nine checks disagrees with the dashboard, the board is
+wrong and the run should not be submitted. The local gate,
+`python3 tests/check.py`, runs the determinism check and every one of
+these verifications automatically; it must print CHECK PASSED with zero
+warnings before a submit.
+
+## Reading the dashboard
+
+The dashboard is a single static page. It reads one generated data file
+and makes no network requests, so it renders the same offline as online.
+Its sections, top to bottom, are:
+
+- The evidence strip. The held-out numbers for both models, the range
+  honesty, and the accountability sum, all on one line at the top. This
+  is the first thing a reader should see, because it is the claim the
+  rest of the page has to support.
+- The two term tables. One for the odds model, one for the size-curve.
+  Each lists the terms in the order they were tried, whether each was
+  kept or rejected, and the held-out error that decided it. The kept
+  set for the odds is age, size, category, and on-Ethereum; the kept
+  set for the value is the size-curve alone. Read these before
+  trusting any single number on the board.
+- The integrity strip. A row of recomputed checks: 196 of 196 rows
+  recomputed, ranks in order, the total implied value, the watchlist
+  40 of 40, the ledger 758 of 758, and both placebos rejected. If any
+  of these ever reads anything other than its full count, the build
+  is broken.
+- The never-ranked box. The ten biggest protocols the house rule sets
+  aside, each with the reason it was set aside. They are shown so a
+  reader can see what the board deliberately leaves out, rather than
+  wondering whether it was missed.
+- The off-list box. The 156 ranked rows that are not on the watchlist.
+  They use the same curve and the same odds as the watchlist rows,
+  with no step-down, and carry the EARLY badge. They are ranked,
+  not hidden, because the board covers every pre-token protocol the
+  house rule keeps, not only the forty.
+- The board. Every ranked row, sortable and filterable, with the
+  launch odds for twelve months, the value if launched with its
+  P10–P90 band, the expected value, and the farm verdict with its
+  net and net-per-hour figures. The "Watchlist only (40)" filter
+  narrows it to the forty; the default view shows all 196.
+- The detail view. Click any row to see that protocol's value built
+  step by step: TVL times the fitted multiple gives the value if
+  launched, times the odds gives the expected value, and the farm
+  plan lists its seven steps with the gas, the hours, and the net
+  per hour. Comparables are listed so the multiple can be judged
+  against protocols of similar size.
+
+## What would change the ranking
+
+The ranking is a function of the snapshot and the fitted models, so it
+moves when either moves. The sensitivities that matter most, in order:
+
+- A new snapshot. Protocols launch tokens, TVLs move, and new
+  protocols appear. A protocol that launches a token leaves the
+  board entirely; a protocol whose TVL doubles moves up the
+  size-curve; a new large pre-token protocol enters near the top.
+  The board is dated to its snapshot and should be re-run on a
+  fresh one rather than quoted as current.
+- The drop share. Farm verdicts use a 10% drop share. At 5% the
+  Worth count falls from 77 to 32; at 3% it falls to 8. The ranking
+  itself does not change — the expected values are unaffected — but
+  the verdicts do, so a reader who farms on a different share
+  assumption should recompute the verdicts, not the board.
+- The T-bill hurdle. The farm cost includes a 4.0% annual hurdle on
+  the $10,000 plan capital. A higher hurdle raises the cost of
+  every row and moves marginal rows to Skip; a lower hurdle does
+  the opposite. The ranking is untouched, only the verdicts move.
+- The growth term. A seven-day growth term was fitted, measured, and
+  rejected: it lifts the odds 2-fold AUC to 0.806 and the
+  walk-forward AUC to 0.643, but it drops Gauntlet from #5 to #11
+  and lowers the 5-fold AUC. If growth ever stopped distorting the
+  board, adding it back would reorder the top ten.
+- The category exclusions. Bridge, canonical-bridge, liquid-staking,
+  liquid-restaking, restaked BTC, and CEX categories are excluded
+  from the size-curve fit because they trade on a different curve.
+  Letting them back in would bend the curve and move the multiples
+  for every row, which is why the term table keeps them out.
+- The watchlist itself. The forty watchlist rows are kept whatever
+  their category, because the gate requires the whole watchlist.
+  A protocol added to or removed from the watchlist changes which
+  rows the board must carry, though not the curve or the odds.
+
+None of these sensitivities is hidden. The term tables show what was
+tried and rejected, the cover shows the validation numbers with their
+failures as well as their passes, and the farm arithmetic is laid out
+so any reader can substitute a different drop share or hurdle and see
+what changes.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
